@@ -1,0 +1,19 @@
+{
+  "name": "Field & Frame Vault",
+  "short_name": "Drive Vault",
+  "description": "Encrypted Google Drive media gallery and uploader.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f6f4ef",
+  "theme_color": "#181715",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
