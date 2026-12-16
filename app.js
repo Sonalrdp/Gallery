@@ -1665,6 +1665,17 @@
           fileId: file.id,
           preferThumbnail: false,
         });
+        if (
+          window.AndroidVault &&
+          typeof window.AndroidVault.saveBase64File === 'function'
+        ) {
+          window.AndroidVault.saveBase64File(
+            file.name || 'download',
+            res.mimeType || file.mimeType || 'application/octet-stream',
+            res.base64Data
+          );
+          return;
+        }
         var binary = atob(res.base64Data);
         var bytes = new Uint8Array(binary.length);
         for (var i = 0; i < binary.length; i++) {

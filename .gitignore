@@ -3,3 +3,8 @@
 Thumbs.db
 *.log
 _site/
+*.apk
+*.idsig
+*.keystore
+*.jks
+android-apk/build/
