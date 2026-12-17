@@ -286,6 +286,36 @@ button {
   gap: 16px;
 }
 
+.apk-download-link {
+  text-decoration: none;
+}
+
+.login-apk-banner {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.login-apk-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.login-apk-info .eyebrow {
+  margin-bottom: 0;
+}
+
+.login-apk-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 .password-wrap {
   position: relative;
   display: flex;
@@ -1677,6 +1707,11 @@ button {
 
   #refresh-btn span:not(#refresh-icon) {
     display: none;
+  }
+
+  #header-apk-link {
+    padding: 0 10px;
+    font-size: 12px;
   }
 
   /* Controls & snap-scroll category bar */

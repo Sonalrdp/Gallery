@@ -1149,23 +1149,57 @@
     return bytes;
   }
 
-  function triggerZipBlobDownload(blob, zipFileName) {
+  function saveBase64ViaAndroidBridge(fileName, mimeType, base64Data) {
+    if (!window.AndroidVault) return false;
     if (
-      window.AndroidVault &&
-      typeof window.AndroidVault.saveBase64File === 'function' &&
-      blob.size <= 700 * 1024
+      typeof window.AndroidVault.beginChunkedSave === 'function' &&
+      typeof window.AndroidVault.appendChunk === 'function' &&
+      typeof window.AndroidVault.finishChunkedSave === 'function'
     ) {
+      var transferId = 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+      var chunkSize = 262144; // 256 KB (multiple of 4 for clean base64 decoding)
+      window.AndroidVault.beginChunkedSave(transferId, fileName, mimeType);
+      for (var pos = 0; pos < base64Data.length; pos += chunkSize) {
+        window.AndroidVault.appendChunk(
+          transferId,
+          base64Data.slice(pos, pos + chunkSize)
+        );
+      }
+      window.AndroidVault.finishChunkedSave(transferId);
+      return true;
+    }
+    if (
+      typeof window.AndroidVault.saveBase64File === 'function' &&
+      base64Data.length <= 900000
+    ) {
+      window.AndroidVault.saveBase64File(fileName, mimeType, base64Data);
+      return true;
+    }
+    return false;
+  }
+
+  function triggerZipBlobDownload(blob, zipFileName) {
+    if (window.AndroidVault) {
       var reader = new FileReader();
       reader.onloadend = function () {
         var result = String(reader.result || '');
         var idx = result.indexOf(',');
         if (idx >= 0) {
-          window.AndroidVault.saveBase64File(
-            zipFileName,
-            'application/zip',
-            result.slice(idx + 1)
-          );
+          var b64 = result.slice(idx + 1);
+          if (saveBase64ViaAndroidBridge(zipFileName, 'application/zip', b64)) {
+            return;
+          }
         }
+        var fallbackUrl = URL.createObjectURL(blob);
+        var aFallback = document.createElement('a');
+        aFallback.href = fallbackUrl;
+        aFallback.download = zipFileName;
+        document.body.appendChild(aFallback);
+        aFallback.click();
+        aFallback.remove();
+        setTimeout(function () {
+          URL.revokeObjectURL(fallbackUrl);
+        }, 5000);
       };
       reader.readAsDataURL(blob);
       return;
@@ -2338,14 +2372,12 @@
           preferThumbnail: false,
         });
         if (
-          window.AndroidVault &&
-          typeof window.AndroidVault.saveBase64File === 'function'
-        ) {
-          window.AndroidVault.saveBase64File(
+          saveBase64ViaAndroidBridge(
             file.name || 'download',
             res.mimeType || file.mimeType || 'application/octet-stream',
             res.base64Data
-          );
+          )
+        ) {
           return;
         }
         var binary = atob(res.base64Data);
@@ -2598,6 +2630,13 @@
 
   // --- Bootstrap ---
   (function init() {
+    if (window.AndroidVault) {
+      var headerApk = document.getElementById('header-apk-link');
+      var loginApk = document.getElementById('login-apk-banner');
+      if (headerApk) headerApk.hidden = true;
+      if (loginApk) loginApk.hidden = true;
+    }
+
     try {
       var savedScriptUrl = localStorage.getItem(STORAGE_SCRIPT_URL) || '';
       if (

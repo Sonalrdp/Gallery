@@ -24,9 +24,13 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 public class MainActivity extends Activity {
 
@@ -224,6 +228,7 @@ class VaultDownloadListener implements DownloadListener {
 
 class VaultDownloadBridge {
     private final MainActivity activity;
+    private final Map<String, VaultPendingDownload> pending = new HashMap<String, VaultPendingDownload>();
 
     VaultDownloadBridge(MainActivity activity) {
         this.activity = activity;
@@ -231,27 +236,122 @@ class VaultDownloadBridge {
 
     @JavascriptInterface
     public void saveBase64File(String fileName, String mimeType, String base64Data) {
-        activity.runOnUiThread(new VaultSaveRunnable(activity, fileName, mimeType, base64Data));
+        try {
+            byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+            activity.runOnUiThread(new VaultSaveBytesRunnable(activity, fileName, mimeType, bytes));
+        } catch (Exception e) {
+            activity.runOnUiThread(new VaultToastRunnable(activity, "Download failed: " + e.getMessage()));
+        }
+    }
+
+    @JavascriptInterface
+    public synchronized void beginChunkedSave(String transferId, String fileName, String mimeType) {
+        try {
+            File tmp = File.createTempFile("vault_dl_", ".part", activity.getCacheDir());
+            pending.put(transferId, new VaultPendingDownload(tmp, fileName, mimeType));
+        } catch (Exception e) {
+            activity.runOnUiThread(new VaultToastRunnable(activity, "Failed to start download: " + e.getMessage()));
+        }
+    }
+
+    @JavascriptInterface
+    public synchronized void appendChunk(String transferId, String base64Chunk) {
+        VaultPendingDownload item = pending.get(transferId);
+        if (item == null) return;
+        try {
+            byte[] chunk = Base64.decode(base64Chunk, Base64.DEFAULT);
+            try (FileOutputStream fos = new FileOutputStream(item.tempFile, true)) {
+                fos.write(chunk);
+            }
+        } catch (Exception e) {
+            pending.remove(transferId);
+            if (item.tempFile.exists()) item.tempFile.delete();
+            activity.runOnUiThread(new VaultToastRunnable(activity, "Download chunk error: " + e.getMessage()));
+        }
+    }
+
+    @JavascriptInterface
+    public synchronized void finishChunkedSave(String transferId) {
+        VaultPendingDownload item = pending.remove(transferId);
+        if (item == null) return;
+        activity.runOnUiThread(new VaultSaveFileRunnable(activity, item.fileName, item.mimeType, item.tempFile));
     }
 }
 
-class VaultSaveRunnable implements Runnable {
+class VaultPendingDownload {
+    final File tempFile;
+    final String fileName;
+    final String mimeType;
+
+    VaultPendingDownload(File tempFile, String fileName, String mimeType) {
+        this.tempFile = tempFile;
+        this.fileName = fileName;
+        this.mimeType = mimeType;
+    }
+}
+
+class VaultToastRunnable implements Runnable {
+    private final MainActivity activity;
+    private final String msg;
+
+    VaultToastRunnable(MainActivity activity, String msg) {
+        this.activity = activity;
+        this.msg = msg;
+    }
+
+    @Override
+    public void run() {
+        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show();
+    }
+}
+
+class VaultSaveBytesRunnable implements Runnable {
     private final MainActivity activity;
     private final String fileName;
     private final String mimeType;
-    private final String base64Data;
+    private final byte[] bytes;
 
-    VaultSaveRunnable(MainActivity activity, String fileName, String mimeType, String base64Data) {
+    VaultSaveBytesRunnable(MainActivity activity, String fileName, String mimeType, byte[] bytes) {
         this.activity = activity;
         this.fileName = fileName;
         this.mimeType = mimeType;
-        this.base64Data = base64Data;
+        this.bytes = bytes;
+    }
+
+    @Override
+    public void run() {
+        VaultDownloadSaver.saveBytes(activity, fileName, mimeType, bytes);
+    }
+}
+
+class VaultSaveFileRunnable implements Runnable {
+    private final MainActivity activity;
+    private final String fileName;
+    private final String mimeType;
+    private final File tempFile;
+
+    VaultSaveFileRunnable(MainActivity activity, String fileName, String mimeType, File tempFile) {
+        this.activity = activity;
+        this.fileName = fileName;
+        this.mimeType = mimeType;
+        this.tempFile = tempFile;
     }
 
     @Override
     public void run() {
         try {
-            byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+            VaultDownloadSaver.saveFromTempFile(activity, fileName, mimeType, tempFile);
+        } finally {
+            if (tempFile.exists()) {
+                tempFile.delete();
+            }
+        }
+    }
+}
+
+class VaultDownloadSaver {
+    static void saveBytes(MainActivity activity, String fileName, String mimeType, byte[] bytes) {
+        try {
             String cleanName = (fileName != null && !fileName.isEmpty())
                     ? fileName
                     : "drive-vault-" + System.currentTimeMillis();
@@ -280,6 +380,53 @@ class VaultSaveRunnable implements Runnable {
                 File outFile = new File(dir, cleanName);
                 try (FileOutputStream fos = new FileOutputStream(outFile)) {
                     fos.write(bytes);
+                }
+            }
+            Toast.makeText(activity, "Saved to Downloads: " + cleanName, Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(activity, "Download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    static void saveFromTempFile(MainActivity activity, String fileName, String mimeType, File tempFile) {
+        try {
+            String cleanName = (fileName != null && !fileName.isEmpty())
+                    ? fileName
+                    : "drive-vault-" + System.currentTimeMillis();
+            String cleanMime = (mimeType != null && !mimeType.isEmpty())
+                    ? mimeType
+                    : "application/octet-stream";
+
+            byte[] buf = new byte[65536];
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, cleanName);
+                values.put(MediaStore.Downloads.MIME_TYPE, cleanMime);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    try (OutputStream out = activity.getContentResolver().openOutputStream(uri);
+                         FileInputStream fis = new FileInputStream(tempFile)) {
+                        if (out != null) {
+                            int len;
+                            while ((len = fis.read(buf)) != -1) {
+                                out.write(buf, 0, len);
+                            }
+                        }
+                    }
+                }
+            } else {
+                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists()) {
+                    dir.mkdirs();
+                }
+                File outFile = new File(dir, cleanName);
+                try (FileOutputStream fos = new FileOutputStream(outFile);
+                     FileInputStream fis = new FileInputStream(tempFile)) {
+                    int len;
+                    while ((len = fis.read(buf)) != -1) {
+                        fos.write(buf, 0, len);
+                    }
                 }
             }
             Toast.makeText(activity, "Saved to Downloads: " + cleanName, Toast.LENGTH_LONG).show();

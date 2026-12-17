@@ -4,6 +4,7 @@ Thumbs.db
 *.log
 _site/
 *.apk
+!DriveVault.apk
 *.idsig
 *.keystore
 *.jks
