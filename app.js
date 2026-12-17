@@ -46,6 +46,7 @@
     selectedIndex: -1,
     uploadQueue: [],
     uploading: false,
+    zipping: false,
   };
 
   var inFlightByFolder = new Map();
@@ -170,7 +171,7 @@
 
   var folderBar = document.getElementById('folder-bar');
   var folderBreadcrumbsEl = document.getElementById('folder-breadcrumbs');
-  var renameCurrentFolderBtn = document.getElementById('rename-current-folder-btn');
+  var downloadFolderBtn = document.getElementById('download-folder-btn');
   var newFolderBtn = document.getElementById('new-folder-btn');
   var foldersSection = document.getElementById('folders-section');
   var foldersGrid = document.getElementById('folders-grid');
@@ -984,8 +985,340 @@
       folderBreadcrumbsEl.appendChild(btn);
     });
 
-    if (renameCurrentFolderBtn) {
-      renameCurrentFolderBtn.hidden = !state.folderId;
+    if (downloadFolderBtn) {
+      downloadFolderBtn.hidden = !state.folderId;
+    }
+  }
+
+  // --- Client-Side ZIP Builder (PKZIP STORE, zero dependencies) ---
+  var crcTable = null;
+  function getCrcTable() {
+    if (crcTable) return crcTable;
+    crcTable = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) {
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      crcTable[n] = c >>> 0;
+    }
+    return crcTable;
+  }
+
+  function computeCrc32(bytes) {
+    var table = getCrcTable();
+    var crc = 0xffffffff;
+    for (var i = 0; i < bytes.length; i++) {
+      crc = table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function encodeUtf8Bytes(str) {
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(str);
+    }
+    var utf8 = unescape(encodeURIComponent(str));
+    var out = new Uint8Array(utf8.length);
+    for (var i = 0; i < utf8.length; i++) {
+      out[i] = utf8.charCodeAt(i);
+    }
+    return out;
+  }
+
+  function toDosDateTime(dateObj) {
+    var d = dateObj instanceof Date && !isNaN(dateObj.getTime()) ? dateObj : new Date();
+    var year = Math.max(1980, d.getFullYear());
+    var dosTime =
+      ((d.getHours() & 0x1f) << 11) |
+      ((d.getMinutes() & 0x3f) << 5) |
+      ((d.getSeconds() >> 1) & 0x1f);
+    var dosDate =
+      (((year - 1980) & 0x7f) << 9) |
+      (((d.getMonth() + 1) & 0x0f) << 5) |
+      (d.getDate() & 0x1f);
+    return { time: dosTime, date: dosDate };
+  }
+
+  function buildZipBlob(entries) {
+    var localParts = [];
+    var centralParts = [];
+    var offset = 0;
+
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var nameBytes = encodeUtf8Bytes(entry.name);
+      var data = entry.data;
+      var crc = computeCrc32(data);
+      var dos = toDosDateTime(entry.date);
+
+      // Local file header (30 bytes + filename)
+      var lh = new Uint8Array(30 + nameBytes.length);
+      var lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true); // version needed: 2.0
+      lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+      lv.setUint16(8, 0, true); // compression: STORE
+      lv.setUint16(10, dos.time, true);
+      lv.setUint16(12, dos.date, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+      lh.set(nameBytes, 30);
+
+      localParts.push(lh, data);
+
+      // Central directory header (46 bytes + filename)
+      var ch = new Uint8Array(46 + nameBytes.length);
+      var cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, dos.time, true);
+      cv.setUint16(14, dos.date, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+      ch.set(nameBytes, 46);
+
+      centralParts.push(ch);
+      offset += lh.length + data.length;
+    }
+
+    var centralSize = 0;
+    for (var j = 0; j < centralParts.length; j++) {
+      centralSize += centralParts[j].length;
+    }
+
+    // End of central directory (22 bytes)
+    var eocd = new Uint8Array(22);
+    var ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    ev.setUint16(20, 0, true);
+
+    return new Blob(localParts.concat(centralParts, [eocd]), {
+      type: 'application/zip',
+    });
+  }
+
+  function sanitizeArchiveEntryName(rawName, usedNames) {
+    var clean = String(rawName || 'file')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .trim() || 'file';
+    if (!usedNames[clean]) {
+      usedNames[clean] = 1;
+      return clean;
+    }
+    var dot = clean.lastIndexOf('.');
+    var stem = dot > 0 ? clean.slice(0, dot) : clean;
+    var ext = dot > 0 ? clean.slice(dot) : '';
+    var counter = usedNames[clean] + 1;
+    var candidate = stem + ' (' + counter + ')' + ext;
+    while (usedNames[candidate]) {
+      counter += 1;
+      candidate = stem + ' (' + counter + ')' + ext;
+    }
+    usedNames[clean] = counter;
+    usedNames[candidate] = 1;
+    return candidate;
+  }
+
+  function base64ToUint8Array(b64) {
+    var binary = atob(b64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function triggerZipBlobDownload(blob, zipFileName) {
+    if (
+      window.AndroidVault &&
+      typeof window.AndroidVault.saveBase64File === 'function' &&
+      blob.size <= 700 * 1024
+    ) {
+      var reader = new FileReader();
+      reader.onloadend = function () {
+        var result = String(reader.result || '');
+        var idx = result.indexOf(',');
+        if (idx >= 0) {
+          window.AndroidVault.saveBase64File(
+            zipFileName,
+            'application/zip',
+            result.slice(idx + 1)
+          );
+        }
+      };
+      reader.readAsDataURL(blob);
+      return;
+    }
+
+    var objectUrl = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = zipFileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () {
+      URL.revokeObjectURL(objectUrl);
+    }, 5000);
+  }
+
+  async function listFolderFilesDirect(targetFolderId) {
+    if (
+      targetFolderId === state.folderId &&
+      !state.loading &&
+      state.files.length > 0
+    ) {
+      return state.files.slice();
+    }
+    var cached = readCache(targetFolderId);
+    if (cached && Array.isArray(cached.files) && cached.files.length > 0) {
+      return cached.files.slice();
+    }
+
+    var collected = [];
+    var pageToken = null;
+    do {
+      var res = await callAppsScript(state.scriptUrl, {
+        action: 'list',
+        authHash: state.authHash,
+        folderId: targetFolderId,
+        folderUrl: state.folderUrl,
+        pageToken: pageToken,
+        pageSize: 300,
+      });
+      if (Array.isArray(res.files)) {
+        for (var i = 0; i < res.files.length; i++) {
+          collected.push(res.files[i]);
+        }
+      }
+      pageToken = res.nextPageToken || null;
+    } while (pageToken);
+
+    return collected;
+  }
+
+  async function downloadFolderAsZip(targetFolderId, folderName, triggerBtn, idleLabel) {
+    if (state.zipping || !targetFolderId) return;
+    state.zipping = true;
+    inlineErrorEl.hidden = true;
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = 'Listing…';
+    }
+
+    try {
+      var folderFiles = await listFolderFilesDirect(targetFolderId);
+      if (!folderFiles.length) {
+        throw new Error('This folder has no media files to download.');
+      }
+
+      var entries = [];
+      var usedNames = {};
+      var skipped = 0;
+      var completed = 0;
+      var nextIdx = 0;
+      var total = folderFiles.length;
+
+      async function worker() {
+        while (nextIdx < total) {
+          var current = folderFiles[nextIdx++];
+          if (current.size && current.size > 10 * 1024 * 1024) {
+            skipped += 1;
+            completed += 1;
+            if (triggerBtn) {
+              triggerBtn.textContent = 'Zipping ' + completed + '/' + total + '…';
+            }
+            continue;
+          }
+          try {
+            var res = await callAppsScript(state.scriptUrl, {
+              action: 'getMediaData',
+              authHash: state.authHash,
+              fileId: current.id,
+              preferThumbnail: false,
+            });
+            entries.push({
+              name: sanitizeArchiveEntryName(current.name, usedNames),
+              data: base64ToUint8Array(res.base64Data),
+              date: current.createdTime ? new Date(current.createdTime) : new Date(),
+            });
+          } catch (fileErr) {
+            skipped += 1;
+          }
+          completed += 1;
+          if (triggerBtn) {
+            triggerBtn.textContent = 'Zipping ' + completed + '/' + total + '…';
+          }
+        }
+      }
+
+      var workers = [];
+      var workerCount = Math.min(3, total);
+      for (var w = 0; w < workerCount; w++) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+
+      if (!entries.length) {
+        throw new Error(
+          'Could not pack files into zip (files may exceed 10 MB Apps Script limit).'
+        );
+      }
+
+      if (triggerBtn) {
+        triggerBtn.textContent = 'Creating zip…';
+      }
+
+      var zipBlob = buildZipBlob(entries);
+      var safeZipName =
+        String(folderName || 'drive-folder')
+          .replace(/[\\/:*?"<>|]/g, '_')
+          .trim() + '.zip';
+
+      triggerZipBlobDownload(zipBlob, safeZipName);
+
+      if (skipped > 0) {
+        inlineErrorTextEl.textContent =
+          'Downloaded ' +
+          safeZipName +
+          ' (' +
+          entries.length +
+          ' files; skipped ' +
+          skipped +
+          ' over 10 MB limit).';
+        inlineErrorEl.hidden = false;
+      }
+    } catch (err) {
+      inlineErrorTextEl.textContent =
+        err && err.message ? err.message : 'Failed to create folder zip.';
+      inlineErrorEl.hidden = false;
+    } finally {
+      state.zipping = false;
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = idleLabel;
+      }
     }
   }
 
@@ -1024,6 +1357,18 @@
         openSubfolder(folder);
       });
 
+      var actionsWrap = document.createElement('div');
+      actionsWrap.className = 'folder-card-actions';
+
+      var zipBtn = document.createElement('button');
+      zipBtn.type = 'button';
+      zipBtn.className = 'folder-download-btn';
+      zipBtn.textContent = '↓ Zip';
+      zipBtn.setAttribute('aria-label', 'Download folder ' + folder.name + ' as zip');
+      zipBtn.addEventListener('click', function () {
+        downloadFolderAsZip(folder.id, folder.name, zipBtn, '↓ Zip');
+      });
+
       var renameBtn = document.createElement('button');
       renameBtn.type = 'button';
       renameBtn.className = 'folder-rename-btn';
@@ -1037,8 +1382,11 @@
         });
       });
 
+      actionsWrap.appendChild(zipBtn);
+      actionsWrap.appendChild(renameBtn);
+
       card.appendChild(openBtn);
-      card.appendChild(renameBtn);
+      card.appendChild(actionsWrap);
       frag.appendChild(card);
     });
 
@@ -2105,12 +2453,13 @@
     });
   }
 
-  if (renameCurrentFolderBtn) {
-    renameCurrentFolderBtn.addEventListener('click', function () {
-      openFolderModal(
-        'rename',
-        { id: state.folderId, name: state.folderName, isCurrent: true },
-        false
+  if (downloadFolderBtn) {
+    downloadFolderBtn.addEventListener('click', function () {
+      downloadFolderAsZip(
+        state.folderId,
+        state.folderName || 'Drive-Folder',
+        downloadFolderBtn,
+        '↓ Download Zip'
       );
     });
   }

@@ -841,6 +841,14 @@ button {
   text-overflow: ellipsis;
 }
 
+.folder-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.folder-download-btn,
 .folder-rename-btn {
   padding: 4px 9px;
   border-radius: 5px;
@@ -852,9 +860,15 @@ button {
   flex-shrink: 0;
 }
 
-.folder-rename-btn:hover {
+.folder-download-btn:hover:not(:disabled),
+.folder-rename-btn:hover:not(:disabled) {
   border-color: var(--border-strong);
   color: var(--text-primary);
+}
+
+.folder-download-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .media-grid {
@@ -1709,6 +1723,7 @@ button {
   }
 
   .crumb-btn,
+  .folder-download-btn,
   .folder-rename-btn,
   .folder-open-btn {
     min-height: 44px;
