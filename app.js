@@ -16,7 +16,11 @@
 
   // Prefilled default Apps Script & Drive folder URLs (can still be changed in the UI)
   var DEFAULT_SCRIPT_URL =
-    'https://script.google.com/macros/s/AKfycbyp05Ub_gMVTJB3lpoONOYybt27zoL6zKZzEphb1sGopOmx_fACyMOltGJ7zyiwP-iC/exec';
+    'https://script.google.com/macros/s/AKfycbx7L5IOIG1pntXbK_ibOhaL6nwy14azU0JZ7kuL-apaFM-8lK4k61vOmSDZFk0h4BHi/exec';
+  var LEGACY_DEFAULT_SCRIPT_URLS = [
+    'https://script.google.com/macros/s/AKfycbwtBrmL_xhGXgeGfH0IEz6LX7QaKFsD9PpYe7cQEGEmPP54lr-LY3NmMw1W2xvifMtQ/exec',
+    'https://script.google.com/macros/s/AKfycbyp05Ub_gMVTJB3lpoONOYybt27zoL6zKZzEphb1sGopOmx_fACyMOltGJ7zyiwP-iC/exec',
+  ];
   var DEFAULT_FOLDER_URL =
     'https://drive.google.com/drive/folders/1a9Jsdl6KL6u23cExd3FJGl2OCkplF-ir?usp=drive_link';
 
@@ -2190,7 +2194,15 @@
   // --- Bootstrap ---
   (function init() {
     try {
-      state.scriptUrl = localStorage.getItem(STORAGE_SCRIPT_URL) || DEFAULT_SCRIPT_URL;
+      var savedScriptUrl = localStorage.getItem(STORAGE_SCRIPT_URL) || '';
+      if (
+        !savedScriptUrl ||
+        LEGACY_DEFAULT_SCRIPT_URLS.indexOf(savedScriptUrl) !== -1
+      ) {
+        savedScriptUrl = DEFAULT_SCRIPT_URL;
+        localStorage.setItem(STORAGE_SCRIPT_URL, DEFAULT_SCRIPT_URL);
+      }
+      state.scriptUrl = savedScriptUrl;
       state.folderUrl = localStorage.getItem(STORAGE_FOLDER_URL) || DEFAULT_FOLDER_URL;
       state.authHash = sessionStorage.getItem(SESSION_AUTH_KEY) || '';
     } catch (e) {}
