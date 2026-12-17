@@ -571,6 +571,40 @@ button {
   gap: 10px;
 }
 
+.upload-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  background: var(--bg-page);
+  flex-wrap: wrap;
+}
+
+.upload-target-label {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
+.upload-target-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 220px;
+}
+
+.upload-target-select {
+  flex: 1;
+  max-width: 340px;
+  min-width: 140px;
+}
+
 /* Controls Bar */
 .controls-wrap {
   position: sticky;
@@ -688,11 +722,139 @@ button {
   cursor: pointer;
 }
 
-/* Gallery Grid */
+/* Gallery Grid & Folders */
 .gallery-main {
   flex: 1;
-  padding-top: 26px;
+  padding-top: 22px;
   padding-bottom: 56px;
+}
+
+.folder-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.folder-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.crumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crumb-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.crumb-btn.is-current {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.crumb-sep {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.folder-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folders-section {
+  margin-bottom: 22px;
+}
+
+.folders-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+
+.folder-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.folder-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.folder-open-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.folder-card-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--accent-warm);
+  flex-shrink: 0;
+}
+
+.folder-card-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-rename-btn {
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-page);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.folder-rename-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
 .media-grid {
@@ -1540,9 +1702,25 @@ button {
   }
 
   .media-grid,
-  .skeleton-grid {
+  .skeleton-grid,
+  .folders-grid {
     grid-template-columns: 1fr;
-    gap: 14px;
+    gap: 12px;
+  }
+
+  .crumb-btn,
+  .folder-rename-btn,
+  .folder-open-btn {
+    min-height: 44px;
+  }
+
+  .upload-target-controls {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .upload-target-select {
+    max-width: none;
   }
 
   .queue-item {

@@ -21,7 +21,7 @@ function doGet() {
     ok: true,
     service: 'Drive Media Vault API',
     status: 'ready',
-    message: 'Send POST requests (Content-Type: text/plain) with action: verify | list | upload | getMediaData'
+    message: 'Send POST requests (Content-Type: text/plain) with action: verify | list | upload | createFolder | renameFolder | getMediaData'
   });
 }
 
@@ -53,6 +53,14 @@ function doPost(e) {
 
     if (action === 'upload') {
       return handleUpload(payload);
+    }
+
+    if (action === 'createFolder') {
+      return handleCreateFolder(payload);
+    }
+
+    if (action === 'renameFolder') {
+      return handleRenameFolder(payload);
     }
 
     if (action === 'getMediaData') {
@@ -92,7 +100,9 @@ function handleVerify(payload) {
 }
 
 function handleList(payload) {
-  var folderId = extractFolderId(payload.folderUrl || DEFAULT_FOLDER_URL);
+  var folderId = extractFolderId(
+    payload.folderId || payload.folderUrl || DEFAULT_FOLDER_URL
+  );
   if (!folderId) {
     return jsonResponse({
       ok: false,
@@ -104,6 +114,21 @@ function handleList(payload) {
   var folder = getFolderSafe(folderId);
   var pageSize = Math.min(Math.max(Number(payload.pageSize) || DEFAULT_PAGE_SIZE, 10), 300);
   var pageToken = payload.pageToken ? String(payload.pageToken) : '';
+
+  var folders = [];
+  if (!pageToken) {
+    var folderIter = folder.getFolders();
+    while (folderIter.hasNext()) {
+      var sub = folderIter.next();
+      if (sub.isTrashed()) {
+        continue;
+      }
+      folders.push(serializeDriveFolder(sub));
+    }
+    folders.sort(function (a, b) {
+      return String(a.name).localeCompare(String(b.name));
+    });
+  }
 
   var iterator = pageToken
     ? DriveApp.continueFileIterator(pageToken)
@@ -134,13 +159,74 @@ function handleList(payload) {
     ok: true,
     folderId: folderId,
     folderName: folder.getName(),
+    folders: folders,
     files: files,
     nextPageToken: nextPageToken
   });
 }
 
+function handleCreateFolder(payload) {
+  var parentId = extractFolderId(
+    payload.parentFolderId || payload.folderId || payload.folderUrl || DEFAULT_FOLDER_URL
+  );
+  if (!parentId) {
+    return jsonResponse({
+      ok: false,
+      code: 'INVALID_FOLDER_URL',
+      error: 'Invalid parent Drive folder ID.'
+    });
+  }
+
+  var name = String(payload.name || '').trim();
+  if (!name || name.length > 200) {
+    return jsonResponse({
+      ok: false,
+      code: 'INVALID_FOLDER_NAME',
+      error: 'Enter a valid folder name (1-200 characters).'
+    });
+  }
+
+  var parent = getFolderSafe(parentId);
+  var created = parent.createFolder(name);
+
+  return jsonResponse({
+    ok: true,
+    folder: serializeDriveFolder(created)
+  });
+}
+
+function handleRenameFolder(payload) {
+  var targetId = extractFolderId(payload.targetFolderId || payload.folderId);
+  if (!targetId) {
+    return jsonResponse({
+      ok: false,
+      code: 'INVALID_FOLDER_URL',
+      error: 'Invalid folder ID.'
+    });
+  }
+
+  var name = String(payload.name || '').trim();
+  if (!name || name.length > 200) {
+    return jsonResponse({
+      ok: false,
+      code: 'INVALID_FOLDER_NAME',
+      error: 'Enter a valid folder name (1-200 characters).'
+    });
+  }
+
+  var folder = getFolderSafe(targetId);
+  folder.setName(name);
+
+  return jsonResponse({
+    ok: true,
+    folder: serializeDriveFolder(folder)
+  });
+}
+
 function handleUpload(payload) {
-  var folderId = extractFolderId(payload.folderUrl || DEFAULT_FOLDER_URL);
+  var folderId = extractFolderId(
+    payload.targetFolderId || payload.folderId || payload.folderUrl || DEFAULT_FOLDER_URL
+  );
   if (!folderId) {
     return jsonResponse({
       ok: false,
@@ -219,6 +305,14 @@ function handleGetMediaData(payload) {
     mimeType: file.getMimeType(),
     base64Data: Utilities.base64Encode(blob.getBytes())
   });
+}
+
+function serializeDriveFolder(folder) {
+  return {
+    id: folder.getId(),
+    name: folder.getName(),
+    createdTime: folder.getDateCreated() ? folder.getDateCreated().toISOString() : ''
+  };
 }
 
 function serializeDriveFile(file) {

@@ -221,6 +221,22 @@
               </button>
             </div>
 
+            <div class="upload-target-row">
+              <label for="upload-target-select" class="upload-target-label font-mono">
+                UPLOAD TO
+              </label>
+              <div class="upload-target-controls">
+                <select id="upload-target-select" class="sort-select upload-target-select"></select>
+                <button
+                  id="upload-new-folder-btn"
+                  type="button"
+                  class="action-btn"
+                >
+                  + New Folder
+                </button>
+              </div>
+            </div>
+
             <div
               id="dropzone"
               class="dropzone"
@@ -329,6 +345,40 @@
 
       <!-- MAIN GALLERY -->
       <main class="container gallery-main">
+        <div id="folder-bar" class="folder-bar">
+          <nav
+            id="folder-breadcrumbs"
+            class="folder-breadcrumbs"
+            aria-label="Folder breadcrumb"
+          ></nav>
+          <div class="folder-bar-actions">
+            <button
+              id="rename-current-folder-btn"
+              type="button"
+              class="action-btn"
+              hidden
+            >
+              Rename
+            </button>
+            <button
+              id="new-folder-btn"
+              type="button"
+              class="action-btn"
+            >
+              + New Folder
+            </button>
+          </div>
+        </div>
+
+        <section
+          id="folders-section"
+          class="folders-section"
+          aria-label="Subfolders"
+          hidden
+        >
+          <div id="folders-grid" class="folders-grid"></div>
+        </section>
+
         <div id="inline-error" class="inline-error-banner" role="alert" hidden>
           <span id="inline-error-text"></span>
           <button id="inline-retry-btn" type="button" class="banner-retry">
@@ -448,6 +498,60 @@
             </button>
             <button id="save-settings-btn" type="submit" class="primary-btn">
               Save &amp; Reload
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- CREATE / RENAME FOLDER MODAL -->
+    <div
+      id="folder-modal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="folder-modal-title"
+      hidden
+    >
+      <div class="settings-card">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <header class="modal-header">
+          <h2 id="folder-modal-title" class="font-serif modal-heading">
+            Create New Folder
+          </h2>
+          <button
+            id="close-folder-modal-btn"
+            type="button"
+            class="close-btn"
+            aria-label="Close folder dialog"
+          >
+            ×
+          </button>
+        </header>
+
+        <form id="folder-modal-form" class="settings-form" novalidate>
+          <div class="field-group">
+            <label for="folder-name-input" class="field-label">
+              Folder Name
+            </label>
+            <input
+              id="folder-name-input"
+              type="text"
+              class="text-input"
+              placeholder="e.g. Trip Photos 2026"
+              maxlength="200"
+              required
+            />
+          </div>
+
+          <div id="folder-modal-error" class="form-error" role="alert" hidden></div>
+
+          <div class="settings-actions">
+            <button id="cancel-folder-modal-btn" type="button" class="action-btn">
+              Cancel
+            </button>
+            <button id="folder-modal-submit-btn" type="submit" class="primary-btn">
+              Create Folder
             </button>
           </div>
         </form>

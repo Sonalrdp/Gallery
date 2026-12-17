@@ -23,8 +23,13 @@
   var state = {
     scriptUrl: '',
     folderUrl: '',
+    rootFolderId: '',
+    rootFolderName: '',
     folderId: '',
     folderName: '',
+    folderTrail: [],
+    folders: [],
+    uploadTargetFolderId: '',
     authHash: '',
     files: [],
     loading: false,
@@ -144,6 +149,8 @@
 
   var uploadPanel = document.getElementById('upload-panel');
   var closeUploadBtn = document.getElementById('close-upload-btn');
+  var uploadTargetSelect = document.getElementById('upload-target-select');
+  var uploadNewFolderBtn = document.getElementById('upload-new-folder-btn');
   var dropzone = document.getElementById('dropzone');
   var fileInput = document.getElementById('file-input');
   var uploadQueueWrap = document.getElementById('upload-queue-wrap');
@@ -156,6 +163,13 @@
   var searchInput = document.getElementById('search-input');
   var clearSearchBtn = document.getElementById('clear-search-btn');
   var sortSelect = document.getElementById('sort-select');
+
+  var folderBar = document.getElementById('folder-bar');
+  var folderBreadcrumbsEl = document.getElementById('folder-breadcrumbs');
+  var renameCurrentFolderBtn = document.getElementById('rename-current-folder-btn');
+  var newFolderBtn = document.getElementById('new-folder-btn');
+  var foldersSection = document.getElementById('folders-section');
+  var foldersGrid = document.getElementById('folders-grid');
 
   var inlineErrorEl = document.getElementById('inline-error');
   var inlineErrorTextEl = document.getElementById('inline-error-text');
@@ -171,6 +185,15 @@
   var closeSettingsBtn = document.getElementById('close-settings-btn');
   var cancelSettingsBtn = document.getElementById('cancel-settings-btn');
   var saveSettingsBtn = document.getElementById('save-settings-btn');
+
+  var folderModal = document.getElementById('folder-modal');
+  var folderModalTitleEl = document.getElementById('folder-modal-title');
+  var folderModalForm = document.getElementById('folder-modal-form');
+  var folderNameInput = document.getElementById('folder-name-input');
+  var folderModalErrorEl = document.getElementById('folder-modal-error');
+  var closeFolderModalBtn = document.getElementById('close-folder-modal-btn');
+  var cancelFolderModalBtn = document.getElementById('cancel-folder-modal-btn');
+  var folderModalSubmitBtn = document.getElementById('folder-modal-submit-btn');
 
   var lightboxModal = document.getElementById('lightbox-modal');
   var modalBadgeEl = document.getElementById('modal-badge');
@@ -402,7 +425,12 @@
       var raw = localStorage.getItem(CACHE_PREFIX + folderId);
       if (!raw) return null;
       var data = JSON.parse(raw);
-      if (!data || typeof data.timestamp !== 'number' || !Array.isArray(data.files)) {
+      if (
+        !data ||
+        typeof data.timestamp !== 'number' ||
+        !Array.isArray(data.files) ||
+        !Array.isArray(data.folders)
+      ) {
         return null;
       }
       if (Date.now() - data.timestamp > CACHE_TTL_MS) {
@@ -414,15 +442,27 @@
     }
   }
 
-  function writeCache(folderId, folderName, files) {
+  function writeCache(folderId, folderName, files, folders) {
     var timestamp = Date.now();
     try {
       localStorage.setItem(
         CACHE_PREFIX + folderId,
-        JSON.stringify({ timestamp: timestamp, folderName: folderName, files: files })
+        JSON.stringify({
+          timestamp: timestamp,
+          folderName: folderName,
+          files: files,
+          folders: Array.isArray(folders) ? folders : [],
+        })
       );
     } catch (e) {}
     return timestamp;
+  }
+
+  function clearFolderCache(folderId) {
+    if (!folderId) return;
+    try {
+      localStorage.removeItem(CACHE_PREFIX + folderId);
+    } catch (e) {}
   }
 
   async function fetchAllFolderMedia(forceRefresh) {
@@ -432,6 +472,7 @@
       if (cached) {
         return {
           files: cached.files,
+          folders: cached.folders,
           folderName: cached.folderName || state.folderName,
           fromCache: true,
           cachedAt: cached.timestamp,
@@ -446,6 +487,7 @@
     var promise = (async function () {
       try {
         var collected = [];
+        var collectedFolders = [];
         var pageToken = null;
         var resolvedFolderName = state.folderName;
 
@@ -453,11 +495,15 @@
           var res = await callAppsScript(state.scriptUrl, {
             action: 'list',
             authHash: state.authHash,
+            folderId: folderId,
             folderUrl: state.folderUrl,
             pageToken: pageToken,
             pageSize: 150,
           });
           if (res.folderName) resolvedFolderName = res.folderName;
+          if (!pageToken && Array.isArray(res.folders)) {
+            collectedFolders = res.folders;
+          }
           if (Array.isArray(res.files)) {
             for (var i = 0; i < res.files.length; i++) {
               collected.push(res.files[i]);
@@ -466,9 +512,15 @@
           pageToken = res.nextPageToken || null;
         } while (pageToken);
 
-        var cachedAt = writeCache(folderId, resolvedFolderName, collected);
+        var cachedAt = writeCache(
+          folderId,
+          resolvedFolderName,
+          collected,
+          collectedFolders
+        );
         return {
           files: collected,
+          folders: collectedFolders,
           folderName: resolvedFolderName,
           fromCache: false,
           cachedAt: cachedAt,
@@ -861,20 +913,195 @@
     return card;
   }
 
+  function renderFolderBar() {
+    if (!folderBreadcrumbsEl) return;
+    folderBreadcrumbsEl.innerHTML = '';
+
+    var trail = state.folderTrail.length
+      ? state.folderTrail
+      : [{ id: state.folderId, name: state.folderName || 'Drive Folder' }];
+
+    trail.forEach(function (crumb, idx) {
+      if (idx > 0) {
+        var sep = document.createElement('span');
+        sep.className = 'crumb-sep font-mono';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '/';
+        folderBreadcrumbsEl.appendChild(sep);
+      }
+
+      var isCurrent = idx === trail.length - 1;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'crumb-btn' + (isCurrent ? ' is-current' : '');
+      btn.textContent = crumb.name || 'Folder';
+      btn.title = crumb.name || 'Folder';
+      if (isCurrent) {
+        btn.setAttribute('aria-current', 'location');
+        btn.disabled = true;
+      } else {
+        btn.addEventListener('click', function () {
+          openTrailIndex(idx);
+        });
+      }
+      folderBreadcrumbsEl.appendChild(btn);
+    });
+
+    if (renameCurrentFolderBtn) {
+      renameCurrentFolderBtn.hidden = !state.folderId;
+    }
+  }
+
+  function renderFoldersGrid() {
+    if (!foldersSection || !foldersGrid) return;
+    var q = state.searchQuery.trim().toLowerCase();
+    var visibleFolders = state.folders.filter(function (folder) {
+      if (!q) return true;
+      return String(folder.name || '').toLowerCase().indexOf(q) !== -1;
+    });
+
+    if (visibleFolders.length === 0) {
+      foldersSection.hidden = true;
+      foldersGrid.innerHTML = '';
+      return;
+    }
+
+    foldersGrid.innerHTML = '';
+    var frag = document.createDocumentFragment();
+
+    visibleFolders.forEach(function (folder) {
+      var card = document.createElement('div');
+      card.className = 'folder-card';
+
+      var openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'folder-open-btn';
+      openBtn.title = 'Open folder ' + folder.name;
+      openBtn.innerHTML =
+        '<svg class="folder-card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>';
+      var nameSpan = document.createElement('span');
+      nameSpan.className = 'folder-card-name';
+      nameSpan.textContent = folder.name;
+      openBtn.appendChild(nameSpan);
+      openBtn.addEventListener('click', function () {
+        openSubfolder(folder);
+      });
+
+      var renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'folder-rename-btn';
+      renameBtn.textContent = 'Rename';
+      renameBtn.setAttribute('aria-label', 'Rename folder ' + folder.name);
+      renameBtn.addEventListener('click', function () {
+        openFolderModal('rename', {
+          id: folder.id,
+          name: folder.name,
+          isCurrent: false,
+        });
+      });
+
+      card.appendChild(openBtn);
+      card.appendChild(renameBtn);
+      frag.appendChild(card);
+    });
+
+    foldersGrid.appendChild(frag);
+    foldersSection.hidden = false;
+  }
+
+  function syncUploadTargetOptions() {
+    if (!uploadTargetSelect) return;
+    var options = [];
+    var seen = {};
+
+    function addOpt(id, label) {
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      options.push({ id: id, label: label });
+    }
+
+    addOpt(
+      state.folderId,
+      (state.folderName || 'Current Folder') + ' (current)'
+    );
+    state.folders.forEach(function (f) {
+      addOpt(f.id, '↳ ' + f.name);
+    });
+    if (state.rootFolderId && state.rootFolderId !== state.folderId) {
+      addOpt(
+        state.rootFolderId,
+        (state.rootFolderName || 'Main Folder') + ' (root)'
+      );
+    }
+
+    uploadTargetSelect.innerHTML = '';
+    options.forEach(function (opt) {
+      var el = document.createElement('option');
+      el.value = opt.id;
+      el.textContent = opt.label;
+      uploadTargetSelect.appendChild(el);
+    });
+
+    if (
+      state.uploadTargetFolderId &&
+      seen[state.uploadTargetFolderId]
+    ) {
+      uploadTargetSelect.value = state.uploadTargetFolderId;
+    } else {
+      state.uploadTargetFolderId = state.folderId;
+      uploadTargetSelect.value = state.folderId;
+    }
+  }
+
+  function openSubfolder(folder) {
+    if (!folder || !folder.id) return;
+    if (!state.folderTrail.length) {
+      state.folderTrail = [
+        {
+          id: state.rootFolderId || state.folderId,
+          name: state.rootFolderName || state.folderName || 'Home',
+        },
+      ];
+    }
+    state.folderTrail.push({ id: folder.id, name: folder.name });
+    state.folderId = folder.id;
+    state.folderName = folder.name;
+    state.uploadTargetFolderId = folder.id;
+    state.files = [];
+    state.folders = [];
+    loadGallery(false);
+  }
+
+  function openTrailIndex(idx) {
+    if (idx < 0 || idx >= state.folderTrail.length) return;
+    state.folderTrail = state.folderTrail.slice(0, idx + 1);
+    var target = state.folderTrail[idx];
+    state.folderId = target.id;
+    state.folderName = target.name;
+    state.uploadTargetFolderId = target.id;
+    state.files = [];
+    state.folders = [];
+    loadGallery(false);
+  }
+
   function renderGallery() {
     updateHeaderMeta();
     updateCategoryCounts();
+    renderFolderBar();
+    syncUploadTargetOptions();
 
-    if (state.loading && state.files.length === 0) {
+    if (state.loading && state.files.length === 0 && state.folders.length === 0) {
       inlineErrorEl.hidden = true;
       mediaGrid.hidden = true;
+      if (foldersSection) foldersSection.hidden = true;
       renderLoadingSkeletons();
       return;
     }
 
-    if (state.error && state.files.length === 0) {
+    if (state.error && state.files.length === 0 && state.folders.length === 0) {
       inlineErrorEl.hidden = true;
       mediaGrid.hidden = true;
+      if (foldersSection) foldersSection.hidden = true;
       renderStatusPanel({
         isError: true,
         kicker: 'CONNECTION ERROR',
@@ -888,21 +1115,25 @@
       return;
     }
 
-    if (state.error && state.files.length > 0) {
+    if (state.error) {
       inlineErrorTextEl.textContent = state.error;
       inlineErrorEl.hidden = false;
     } else {
       inlineErrorEl.hidden = true;
     }
 
+    renderFoldersGrid();
+
     if (state.files.length === 0) {
       mediaGrid.hidden = true;
       renderStatusPanel({
         isError: false,
-        kicker: 'EMPTY FOLDER',
-        title: 'No media files found',
+        kicker: state.folders.length > 0 ? 'SUBFOLDERS READY' : 'EMPTY FOLDER',
+        title: 'No media files in this folder',
         description:
-          'This Google Drive folder has no photos, videos, or audio files yet. Use "+ Upload" above to add media.',
+          state.folders.length > 0
+            ? 'Open a subfolder above or upload photos, videos, or audio files here.'
+            : 'This Google Drive folder has no photos, videos, or audio files yet. Create a folder or upload media.',
         buttonLabel: 'Open upload section',
         onAction: function () {
           setUploadPanelOpen(true);
@@ -960,7 +1191,19 @@
     try {
       var result = await fetchAllFolderMedia(Boolean(forceRefresh));
       state.files = result.files;
-      state.folderName = result.folderName;
+      state.folders = Array.isArray(result.folders) ? result.folders : [];
+      state.folderName = result.folderName || state.folderName;
+      if (state.folderId === state.rootFolderId && result.folderName) {
+        state.rootFolderName = result.folderName;
+      }
+      if (!state.folderTrail.length) {
+        state.folderTrail = [
+          { id: state.folderId, name: state.folderName || 'Drive Folder' },
+        ];
+      } else {
+        state.folderTrail[state.folderTrail.length - 1].name =
+          state.folderName || state.folderTrail[state.folderTrail.length - 1].name;
+      }
       state.fromCache = result.fromCache;
       state.cachedAt = result.cachedAt;
     } catch (err) {
@@ -1323,6 +1566,10 @@
     state.uploading = true;
     renderUploadQueue();
 
+    var targetFolderId =
+      (uploadTargetSelect && uploadTargetSelect.value) ||
+      state.uploadTargetFolderId ||
+      state.folderId;
     var uploadedAny = false;
 
     for (var i = 0; i < state.uploadQueue.length; i++) {
@@ -1338,6 +1585,7 @@
         var res = await callAppsScript(state.scriptUrl, {
           action: 'upload',
           authHash: state.authHash,
+          targetFolderId: targetFolderId,
           folderUrl: state.folderUrl,
           fileName: item.file.name,
           mimeType: item.file.type,
@@ -1346,7 +1594,9 @@
         item.status = 'done';
         item.message = 'Uploaded ✓';
         if (res.file) {
-          state.files.unshift(res.file);
+          if (targetFolderId === state.folderId) {
+            state.files.unshift(res.file);
+          }
           uploadedAny = true;
         }
       } catch (err) {
@@ -1361,9 +1611,18 @@
     renderUploadQueue();
 
     if (uploadedAny) {
-      state.cachedAt = writeCache(state.folderId, state.folderName, state.files);
-      state.fromCache = false;
-      renderGallery();
+      if (targetFolderId === state.folderId) {
+        state.cachedAt = writeCache(
+          state.folderId,
+          state.folderName,
+          state.files,
+          state.folders
+        );
+        state.fromCache = false;
+        renderGallery();
+      } else {
+        clearFolderCache(targetFolderId);
+      }
     }
   }
 
@@ -1391,6 +1650,8 @@
   function lockSession() {
     state.authHash = '';
     state.files = [];
+    state.folders = [];
+    state.folderTrail = [];
     state.uploadQueue = [];
     thumbnailDataCache.clear();
     thumbnailPromiseCache.clear();
@@ -1399,6 +1660,7 @@
       sessionStorage.removeItem(SESSION_AUTH_KEY);
     } catch (e) {}
     closeLightbox();
+    if (folderModal && !folderModal.hidden) closeFolderModal();
     setUploadPanelOpen(false);
     showLoginScreen('');
   }
@@ -1459,8 +1721,14 @@
 
       state.scriptUrl = scriptUrl;
       state.folderUrl = folderUrl;
-      state.folderId = verifyRes.folderId || folderId;
-      state.folderName = verifyRes.folderName || '';
+      state.rootFolderId = verifyRes.folderId || folderId;
+      state.rootFolderName = verifyRes.folderName || 'Drive Folder';
+      state.folderId = state.rootFolderId;
+      state.folderName = state.rootFolderName;
+      state.folderTrail = [
+        { id: state.rootFolderId, name: state.rootFolderName },
+      ];
+      state.uploadTargetFolderId = state.rootFolderId;
       state.authHash = digest;
 
       try {
@@ -1734,11 +2002,186 @@
     renderLightboxContent();
   });
 
+  // Folder Create & Rename Modal
+  var folderModalState = {
+    mode: 'create',
+    target: null,
+    fromUpload: false,
+  };
+
+  function openFolderModal(mode, target, fromUpload) {
+    folderModalState.mode = mode;
+    folderModalState.target = target || null;
+    folderModalState.fromUpload = Boolean(fromUpload);
+    folderModalErrorEl.hidden = true;
+
+    if (mode === 'rename' && target) {
+      folderModalTitleEl.textContent = 'Rename Folder';
+      folderNameInput.value = target.name || '';
+      folderModalSubmitBtn.textContent = 'Save Name';
+    } else {
+      folderModalTitleEl.textContent = 'Create New Folder';
+      folderNameInput.value = '';
+      folderModalSubmitBtn.textContent = 'Create Folder';
+    }
+
+    folderModal.hidden = false;
+    setTimeout(function () {
+      folderNameInput.focus();
+      folderNameInput.select();
+    }, 30);
+  }
+
+  function closeFolderModal() {
+    folderModal.hidden = true;
+    folderModalErrorEl.hidden = true;
+  }
+
+  if (newFolderBtn) {
+    newFolderBtn.addEventListener('click', function () {
+      openFolderModal('create', null, false);
+    });
+  }
+
+  if (uploadNewFolderBtn) {
+    uploadNewFolderBtn.addEventListener('click', function () {
+      openFolderModal('create', null, true);
+    });
+  }
+
+  if (renameCurrentFolderBtn) {
+    renameCurrentFolderBtn.addEventListener('click', function () {
+      openFolderModal(
+        'rename',
+        { id: state.folderId, name: state.folderName, isCurrent: true },
+        false
+      );
+    });
+  }
+
+  if (uploadTargetSelect) {
+    uploadTargetSelect.addEventListener('change', function () {
+      state.uploadTargetFolderId = uploadTargetSelect.value;
+    });
+  }
+
+  if (closeFolderModalBtn) {
+    closeFolderModalBtn.addEventListener('click', closeFolderModal);
+  }
+  if (cancelFolderModalBtn) {
+    cancelFolderModalBtn.addEventListener('click', closeFolderModal);
+  }
+  if (folderModal) {
+    folderModal.addEventListener('click', function (e) {
+      if (e.target === folderModal) closeFolderModal();
+    });
+  }
+
+  if (folderModalForm) {
+    folderModalForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      folderModalErrorEl.hidden = true;
+
+      var name = folderNameInput.value.trim();
+      if (!name) {
+        folderModalErrorEl.textContent = 'Please enter a folder name.';
+        folderModalErrorEl.hidden = false;
+        return;
+      }
+
+      folderModalSubmitBtn.disabled = true;
+      folderModalSubmitBtn.textContent =
+        folderModalState.mode === 'rename' ? 'Saving…' : 'Creating…';
+
+      try {
+        if (folderModalState.mode === 'rename' && folderModalState.target) {
+          var renameRes = await callAppsScript(state.scriptUrl, {
+            action: 'renameFolder',
+            authHash: state.authHash,
+            targetFolderId: folderModalState.target.id,
+            name: name,
+          });
+          var updated = renameRes.folder || {
+            id: folderModalState.target.id,
+            name: name,
+          };
+
+          if (updated.id === state.folderId) {
+            state.folderName = updated.name;
+            if (state.folderTrail.length) {
+              state.folderTrail[state.folderTrail.length - 1].name = updated.name;
+            }
+          }
+          if (updated.id === state.rootFolderId) {
+            state.rootFolderName = updated.name;
+          }
+          state.folders.forEach(function (f) {
+            if (f.id === updated.id) f.name = updated.name;
+          });
+          state.folders.sort(function (a, b) {
+            return String(a.name).localeCompare(String(b.name), undefined, {
+              numeric: true,
+            });
+          });
+          state.folderTrail.forEach(function (c) {
+            if (c.id === updated.id) c.name = updated.name;
+          });
+
+          clearFolderCache(updated.id);
+          state.cachedAt = writeCache(
+            state.folderId,
+            state.folderName,
+            state.files,
+            state.folders
+          );
+          closeFolderModal();
+          renderGallery();
+        } else {
+          var createRes = await callAppsScript(state.scriptUrl, {
+            action: 'createFolder',
+            authHash: state.authHash,
+            parentFolderId: state.folderId,
+            name: name,
+          });
+          if (createRes.folder) {
+            state.folders.push(createRes.folder);
+            state.folders.sort(function (a, b) {
+              return String(a.name).localeCompare(String(b.name), undefined, {
+                numeric: true,
+              });
+            });
+            if (folderModalState.fromUpload) {
+              state.uploadTargetFolderId = createRes.folder.id;
+            }
+            state.cachedAt = writeCache(
+              state.folderId,
+              state.folderName,
+              state.files,
+              state.folders
+            );
+          }
+          closeFolderModal();
+          renderGallery();
+        }
+      } catch (err) {
+        folderModalErrorEl.textContent =
+          err && err.message ? err.message : 'Folder operation failed.';
+        folderModalErrorEl.hidden = false;
+      } finally {
+        folderModalSubmitBtn.disabled = false;
+        folderModalSubmitBtn.textContent =
+          folderModalState.mode === 'rename' ? 'Save Name' : 'Create Folder';
+      }
+    });
+  }
+
   window.addEventListener('keydown', function (e) {
     if (!lightboxModal.hidden) {
       if (e.key === 'Escape') closeLightbox();
       else if (e.key === 'ArrowLeft') modalPrevBtn.click();
       else if (e.key === 'ArrowRight') modalNextBtn.click();
+    } else if (folderModal && !folderModal.hidden && e.key === 'Escape') {
+      closeFolderModal();
     } else if (!settingsModal.hidden && e.key === 'Escape') {
       closeSettings();
     }
@@ -1752,7 +2195,9 @@
       state.authHash = sessionStorage.getItem(SESSION_AUTH_KEY) || '';
     } catch (e) {}
 
-    state.folderId = extractFolderId(state.folderUrl);
+    state.rootFolderId = extractFolderId(state.folderUrl);
+    state.folderId = state.rootFolderId;
+    state.uploadTargetFolderId = state.rootFolderId;
 
     if (
       state.authHash === EXPECTED_AUTH_HASH &&
