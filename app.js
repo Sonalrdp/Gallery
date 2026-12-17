@@ -469,14 +469,36 @@
     } catch (e) {}
   }
 
-  async function fetchAllFolderMedia(forceRefresh) {
+  var createdFoldersByParent = new Map();
+
+  function mergeFolders(serverFolders, parentId) {
+    var map = {};
+    (serverFolders || []).forEach(function (f) {
+      if (f && f.id) map[f.id] = f;
+    });
+    var localExtra = createdFoldersByParent.get(parentId) || [];
+    localExtra.forEach(function (f) {
+      if (f && f.id && !map[f.id]) map[f.id] = f;
+    });
+    var list = Object.keys(map).map(function (k) {
+      return map[k];
+    });
+    list.sort(function (a, b) {
+      return String(a.name).localeCompare(String(b.name), undefined, {
+        numeric: true,
+      });
+    });
+    return list;
+  }
+
+  async function fetchAllFolderMedia(forceRefresh, onFirstPage) {
     var folderId = state.folderId;
     if (!forceRefresh) {
       var cached = readCache(folderId);
       if (cached) {
         return {
           files: cached.files,
-          folders: cached.folders,
+          folders: mergeFolders(cached.folders, folderId),
           folderName: cached.folderName || state.folderName,
           fromCache: true,
           cachedAt: cached.timestamp,
@@ -494,6 +516,7 @@
         var collectedFolders = [];
         var pageToken = null;
         var resolvedFolderName = state.folderName;
+        var isFirstPage = true;
 
         do {
           var res = await callAppsScript(state.scriptUrl, {
@@ -502,11 +525,11 @@
             folderId: folderId,
             folderUrl: state.folderUrl,
             pageToken: pageToken,
-            pageSize: 150,
+            pageSize: 300,
           });
           if (res.folderName) resolvedFolderName = res.folderName;
-          if (!pageToken && Array.isArray(res.folders)) {
-            collectedFolders = res.folders;
+          if (isFirstPage && Array.isArray(res.folders)) {
+            collectedFolders = mergeFolders(res.folders, folderId);
           }
           if (Array.isArray(res.files)) {
             for (var i = 0; i < res.files.length; i++) {
@@ -514,8 +537,18 @@
             }
           }
           pageToken = res.nextPageToken || null;
+          if (isFirstPage && pageToken && typeof onFirstPage === 'function') {
+            onFirstPage({
+              folderId: folderId,
+              folderName: resolvedFolderName,
+              folders: collectedFolders,
+              files: collected.slice(),
+            });
+          }
+          isFirstPage = false;
         } while (pageToken);
 
+        collectedFolders = mergeFolders(collectedFolders, folderId);
         var cachedAt = writeCache(
           folderId,
           resolvedFolderName,
@@ -1188,14 +1221,29 @@
   }
 
   async function loadGallery(forceRefresh) {
+    var targetFolderId = state.folderId;
     state.loading = true;
     state.error = null;
     renderGallery();
 
     try {
-      var result = await fetchAllFolderMedia(Boolean(forceRefresh));
+      var result = await fetchAllFolderMedia(Boolean(forceRefresh), function (first) {
+        if (state.folderId !== first.folderId) return;
+        state.files = first.files;
+        state.folders = first.folders;
+        state.folderName = first.folderName || state.folderName;
+        if (state.folderId === state.rootFolderId && first.folderName) {
+          state.rootFolderName = first.folderName;
+        }
+        if (state.folderTrail.length) {
+          state.folderTrail[state.folderTrail.length - 1].name =
+            state.folderName || state.folderTrail[state.folderTrail.length - 1].name;
+        }
+        renderGallery();
+      });
+      if (state.folderId !== targetFolderId) return;
       state.files = result.files;
-      state.folders = Array.isArray(result.folders) ? result.folders : [];
+      state.folders = mergeFolders(result.folders, state.folderId);
       state.folderName = result.folderName || state.folderName;
       if (state.folderId === state.rootFolderId && result.folderName) {
         state.rootFolderName = result.folderName;
@@ -1211,10 +1259,13 @@
       state.fromCache = result.fromCache;
       state.cachedAt = result.cachedAt;
     } catch (err) {
+      if (state.folderId !== targetFolderId) return;
       state.error = err && err.message ? err.message : 'Failed to load files.';
     } finally {
-      state.loading = false;
-      renderGallery();
+      if (state.folderId === targetFolderId) {
+        state.loading = false;
+        renderGallery();
+      }
     }
   }
 
@@ -1657,6 +1708,7 @@
     state.folders = [];
     state.folderTrail = [];
     state.uploadQueue = [];
+    createdFoldersByParent.clear();
     thumbnailDataCache.clear();
     thumbnailPromiseCache.clear();
     thumbQueue = [];
@@ -2122,6 +2174,11 @@
           state.folders.forEach(function (f) {
             if (f.id === updated.id) f.name = updated.name;
           });
+          createdFoldersByParent.forEach(function (list) {
+            list.forEach(function (f) {
+              if (f.id === updated.id) f.name = updated.name;
+            });
+          });
           state.folders.sort(function (a, b) {
             return String(a.name).localeCompare(String(b.name), undefined, {
               numeric: true,
@@ -2148,12 +2205,11 @@
             name: name,
           });
           if (createRes.folder) {
+            var createdList = createdFoldersByParent.get(state.folderId) || [];
+            createdList.push(createRes.folder);
+            createdFoldersByParent.set(state.folderId, createdList);
             state.folders.push(createRes.folder);
-            state.folders.sort(function (a, b) {
-              return String(a.name).localeCompare(String(b.name), undefined, {
-                numeric: true,
-              });
-            });
+            state.folders = mergeFolders(state.folders, state.folderId);
             if (folderModalState.fromUpload) {
               state.uploadTargetFolderId = createRes.folder.id;
             }
